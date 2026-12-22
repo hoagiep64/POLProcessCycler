@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/PolProcessCycler.csproj" />
+  <Project Path="tests/OrderTests.csproj" />
+</Solution>
