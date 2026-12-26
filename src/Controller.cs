@@ -25,7 +25,32 @@ internal sealed class Controller : IDisposable
     }
     bool ready;
     nint handle;
-    uint last;
+    int instance;
+    // SDL can delay Guide releases. Resolve the physical button from the
+    // active mapping, so rapid PS presses remain separate on a DualSense.
+    [StructLayout(LayoutKind.Explicit,Size=16)]
+    struct ButtonBinding
+    {
+        [FieldOffset(0)] public int kind;
+        [FieldOffset(4)] public int button;
+    }
+    [DllImport(Lib)] static extern ButtonBinding SDL_GameControllerGetBindForButton(nint pad,int button);
+    [DllImport(Lib)] static extern byte SDL_JoystickGetButton(nint joystick,int button);
+    nint joystick;
+    int rawGuide=-1;
+    public readonly ButtonFrame Frame=new();
+    [StructLayout(LayoutKind.Explicit, Size=56)]
+    struct SdlEvent
+    {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public int which;
+        [FieldOffset(12)] public byte control;
+        [FieldOffset(16)] public short value;
+    }
+    readonly SdlEvent[] events=new SdlEvent[32];
+    [DllImport(Lib)] static extern nint SDL_GameControllerGetJoystick(nint pad);
+    [DllImport(Lib)] static extern int SDL_JoystickInstanceID(nint joystick);
+    [DllImport(Lib)] static extern int SDL_PeepEvents([Out] SdlEvent[] buffer,int size,int action,uint low,uint high);
     public bool Connected => handle!=0 && SDL_GameControllerGetAttached(handle)!=0;
     public List<Entry> Scan()
     {
@@ -45,23 +70,49 @@ internal sealed class Controller : IDisposable
     {
         Close();
         if(entry!=null) handle=SDL_GameControllerOpen(entry.Index);
-        last=Connected ? Buttons() : 0;
+        joystick=Connected ? SDL_GameControllerGetJoystick(handle) : 0;
+        instance=joystick!=0 ? SDL_JoystickInstanceID(joystick) : -1;
+        var guide=Connected ? SDL_GameControllerGetBindForButton(handle,5) : default;
+        rawGuide=guide.kind==1 ? guide.button : -1;
+        Prime();
     }
     static void Pump(){ SDL_PumpEvents(); SDL_FlushEvents(0,65535); }
     uint Buttons()
     {
         uint mask=0;
         for(int i=0;i<Labels.Length;i++)
-            if(i<21 ? SDL_GameControllerGetButton(handle,i)!=0 : SDL_GameControllerGetAxis(handle,i-17)>16000) mask|=1u<<i;
+            if(i==5 && rawGuide>=0 ? SDL_JoystickGetButton(joystick,rawGuide)!=0 : i<21 ? SDL_GameControllerGetButton(handle,i)!=0 : SDL_GameControllerGetAxis(handle,i-17)>16000) mask|=1u<<i;
         return mask;
+    }
+    public void Prime()
+    {
+        Pump();
+        Frame.Sync(Connected ? Buttons() : 0);
+        Frame.Begin();
     }
     public int Read()
     {
-        Pump();
+        Frame.Begin();
+        SDL_PumpEvents();
         if(!Connected) return -2;
-        uint current=Buttons(), edges=current & ~last;
-        last=current;
-        return edges==0 ? -1 : System.Numerics.BitOperations.TrailingZeroCount(edges);
+        // SDL2 controller events. Drain this SDL instance in batches instead
+        // of flushing quick presses before reading the final button state.
+        int count;
+        do {
+            count=SDL_PeepEvents(events,events.Length,2,0,65535);
+            for(int i=0;i<count;i++){
+                var e=events[i];
+                if(e.which!=instance) continue;
+                if((e.type==0x603 || e.type==0x604) && e.control==rawGuide)
+                    Frame.Set(5,e.type==0x603);
+                else if((e.type==0x651 || e.type==0x652) && e.control<21 && !(e.control==5 && rawGuide>=0))
+                    Frame.Set(e.control,e.type==0x651);
+                else if(e.type==0x650 && (e.control==4 || e.control==5))
+                    Frame.Set(e.control+17,e.value>16000);
+            }
+        }while(count==events.Length);
+        Frame.Sync(Buttons());
+        return Frame.Presses.Count==0 ? -1 : Frame.Presses[0];
     }
     void Close(){ if(handle!=0) SDL_GameControllerClose(handle); handle=0; }
     public void Dispose(){ Close(); if(ready) SDL_Quit(); }

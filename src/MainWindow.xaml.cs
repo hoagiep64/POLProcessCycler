@@ -31,7 +31,11 @@ public partial class MainWindow : Window
     static readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"POLCycler","settings.json");
     Preferences pref=new();
     readonly Controller pad=new();
-    readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(16)};
+    readonly DispatcherTimer timer=new(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(8)};
+    readonly Travel travel=new();
+    bool switching, pendingController;
+    int pending;
+    long generation;
     readonly Forms.NotifyIcon icon=new(){Text="POLCycler"};
     readonly List<(string label,uint mods,uint vk)> keys=new();
     List<Client> clients=new();
@@ -42,10 +46,14 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        scrollTimer.Tick+=ScrollDrag;
+        Deactivated+=(_,_)=>EndDrag();
         try{
             if(File.Exists(path)) pref=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path))??new();
             if(pref.Order==null || (uint)pref.Next>=Controller.Labels.Length || (uint)pref.Prev>=Controller.Labels.Length) pref=new();
         }catch(Exception){pref=new();}
+        if((uint)pref.Jump>=Controller.Labels.Length || pref.Jump==pref.Next || pref.Jump==pref.Prev) pref.Jump=-1;
+        Repeat.IsChecked=pref.Repeat;
         Order.Text=pref.Order;
         Tray.IsChecked=pref.Tray;
         Assist.IsChecked=pref.FocusAssist;
@@ -100,7 +108,9 @@ public partial class MainWindow : Window
     }
     void Options(object s,RoutedEventArgs e)
     {
-        if(s!=Tray && s!=Assist) Halt();
+        if(s!=Tray && s!=Assist && s!=Repeat) Halt();
+        pref.Repeat=Repeat.IsChecked==true;
+        if(!pref.Repeat) travel.Reset();
         pref.FocusAssist=Assist.IsChecked==true;
         pref.Tray=Tray.IsChecked==true;
         pref.Keys=KeyboardOn.IsChecked==true;
@@ -158,17 +168,22 @@ public partial class MainWindow : Window
     void Down(object s,RoutedEventArgs e)=>MoveRow(1);
     void MoveRow(int step)
     {
-        int i=Rows.SelectedIndex,j=i+step;
-        if(i<0 || j<0 || j>=clients.Count) return;
+        int i=Rows.SelectedIndex;
+        MoveTo(i,i+step);
+    }
+    void MoveTo(int i,int j)
+    {
+        if(i<0 || i>=clients.Count || j<0 || j>=clients.Count || i==j) return;
         if(Order.Text!=pref.Order){Status.Text="Save your edited order before moving rows.";return;}
         var selected=clients[i];
-        (clients[i],clients[j])=(clients[j],clients[i]);
+        Roster.Move(clients,i,j);
         pref.Reorder(clients.Select(c=>pref.Match(c.Title)));
         Order.Text=pref.Order;
         Rows.Items.Refresh(); Rows.SelectedItem=selected; Rows.ScrollIntoView(selected); Save();
     }
     void Labels()
     {
+        JumpLabel.Text="Jump 3 · "+(pref.Jump<0?"Unbound":Controller.Labels[pref.Jump]);
         NextLabel.Text="Forward · "+Controller.Labels[pref.Next];
         PrevLabel.Text="Back · "+Controller.Labels[pref.Prev];
     }
@@ -190,34 +205,42 @@ public partial class MainWindow : Window
         Halt(); pad.Open(Device.SelectedItem as Controller.Entry);
         pref.Device=Device.SelectedItem?.ToString()??""; Save();
     }
+    void BindJump(object s,RoutedEventArgs e)=>Bind(3);
+    void ClearJump(object s,RoutedEventArgs e){if(binding!=0) Halt();pref.Jump=-1; Labels(); Save();}
     void BindNext(object s,RoutedEventArgs e)=>Bind(1);
     void BindPrev(object s,RoutedEventArgs e)=>Bind(-1);
     void Bind(int direction)
     {
         Halt();
         if(!pad.Connected){Status.Text="Connect a controller and refresh first.";return;}
-        pad.Read(); binding=direction; deadline=Environment.TickCount64+10000;
+        pad.Prime(); binding=direction; deadline=Environment.TickCount64+10000;
         Status.Text="Press a controller button within 10 seconds."; timer.Start();
     }
     void Poll(object? s,EventArgs e)
     {
         int button=pad.Read();
         if(button==-2){
-            timer.Stop(); binding=0;
+            timer.Stop(); binding=0; travel.Reset(); pending=0;
             if(!pref.Keys) Halt();
             Status.Text=running?"Running · Keyboard only. Controller disconnected.":"Controller disconnected. Refresh to reconnect.";return;
         }
         if(binding!=0){
             if(Environment.TickCount64>deadline){Halt();return;}
             if(button<0) return;
-            if(button==(binding==1?pref.Prev:pref.Next)){Status.Text="Already assigned. Press another button.";return;}
-            if(binding==1) pref.Next=button; else pref.Prev=button;
+            if((binding!=1 && button==pref.Next) || (binding!=-1 && button==pref.Prev) || (binding!=3 && button==pref.Jump)){Status.Text="Already assigned. Press another button.";return;}
+            if(binding==1) pref.Next=button; else if(binding==-1) pref.Prev=button; else pref.Jump=button;
             Halt(); Labels(); Save(); return;
         }
-        if(button==pref.Next) Cycle(1,true); else if(button==pref.Prev) Cycle(-1,true);
+        if(!running) return;
+        bool jump=button>=0 && pref.Jump>=0 && pad.Frame.Presses.Contains(pref.Jump);
+        bool allowed=!jump || clients.Count(c=>c.Included)>=4;
+        int steps=travel.Read(pad.Frame,pref,Environment.TickCount64,!switching,allowed);
+        if(steps!=0) Cycle(steps,true);
+        else if(!allowed) Status.Text="Running · Jump 3 needs at least four selected characters.";
     }
     void Halt()
     {
+        generation++; switching=false; pending=0; travel.Reset();
         switchId++; running=false; binding=0; timer.Stop();
         if(hwnd!=0){UnregisterHotKey(hwnd,1); UnregisterHotKey(hwnd,2);}
         StartButton.IsEnabled=true; StopButton.IsEnabled=false; Status.Text="Stopped";
@@ -240,7 +263,7 @@ public partial class MainWindow : Window
         if(pref.Keys && (!Register(1,pref.Forward)||!Register(2,pref.Back))){
             Halt(); Status.Text="Hotkey unavailable. Choose two different, unused shortcuts.";return;
         }
-        if(pref.Pad && pad.Connected){pad.Read();timer.Start();}
+        if(pref.Pad && pad.Connected){pad.Prime();timer.Start();}
         running=true; StartButton.IsEnabled=false; StopButton.IsEnabled=true;
         Status.Text=timer.IsEnabled?(pref.Keys?"Running · Keyboard and controller":"Running · Controller"):"Running · Keyboard";
     }
@@ -251,7 +274,28 @@ public partial class MainWindow : Window
     }
     async void Cycle(int step,bool controller=false)
     {
-        if(!running || Environment.TickCount64-lastSwitch<50) return;
+        if(!running) return;
+        if(switching){
+            pending+=step;
+            pendingController=controller;
+            return;
+        }
+        long session=generation;
+        switching=true;
+        try{
+            while(session==generation && running && step!=0){
+                pending=0;
+                await SwitchOnce(step,controller);
+                if(session!=generation) return;
+                step=pending;
+                controller=pendingController;
+            }
+        }finally{
+            if(session==generation){switching=false;pending=0;}
+        }
+    }
+    async System.Threading.Tasks.Task SwitchOnce(int step,bool controller)
+    {
         lastSwitch=Environment.TickCount64;
         long started=Stopwatch.GetTimestamp();
         // Reuse only verified handles during a burst. Rescan after two seconds,
@@ -272,17 +316,21 @@ public partial class MainWindow : Window
         else lastPid=live[i].Pid;
         var target=live[FocusSwitch.Next(live.Count,i,step)];
         var h=windows[target.Pid];
-        if(!WindowFinder.Ready(h)){Status.Text="Running · "+target.Title+" is unresponsive.";return;}
+        if(h==origin) return;
+        if(!WindowFinder.Ready(h)){pending=0; travel.Reset(); Status.Text="Running · "+target.Title+" is unresponsive.";return;}
         long id=++switchId;
         bool Valid()=>running && id==switchId && target.Included &&
             Environment.TickCount64-lastSwitch<500 && WindowFinder.Owns(h,target.Pid);
         var result=await FocusSwitch.Run(origin,h,WindowFinder.GetForegroundWindow,Valid,
             stage=>WindowFinder.Request(h,origin,stage),
             controller && pref.FocusAssist ? FocusSwitch.TapAlt : null,System.Threading.Tasks.Task.Delay,fast);
-        if(!Valid() || result==FocusSwitch.Stage.Cancelled) return;
+        if(!Valid() || result==FocusSwitch.Stage.Cancelled){
+            if(id==switchId){pending=0; travel.Reset();}
+            return;
+        }
         history.Observe(result,betweenGames);
         if(result==FocusSwitch.Stage.Blocked){
-            refreshAt=0;
+            pending=0; travel.Reset(); refreshAt=0;
             Status.Text="Running · Focus blocked. Close menus and check app permissions.";
             return;
         }

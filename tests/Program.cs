@@ -79,3 +79,53 @@ await Burst(false,false,"D");
 await Burst(false,true,"DL");
 await Burst(true,true,"L");
 await Burst(true,false,"LD");
+
+var buttons=new ButtonFrame();
+var travel=new Travel();
+var config=new Preferences(){Jump=10,Repeat=true};
+void Down(int button)=>buttons.Set(button,true);
+void Up(int button)=>buttons.Set(button,false);
+int Read(long now,bool idle=true,bool allowJump=true){
+    int steps=travel.Read(buttons,config,now,idle,allowJump);
+    buttons.Begin();
+    return steps;
+}
+for(int i=0;i<3;i++){Down(4);Up(4);}
+Check(Read(0)==3,"three short taps in one sample");
+Down(4);buttons.Sync(1u<<4);
+Check(Read(5)==1 && Read(304)==0,"single press and hold delay");
+Check(Read(305)==1 && Read(439)==0 && Read(440)==1,"hold repeat interval");
+Check(Read(590,false)==0,"no automatic backlog while busy");
+Up(4);Check(Read(591)==0 && Read(1000)==0,"release cancels repeat");
+Down(5);Check(Read(1100)==-1 && Read(1400)==-1,"hold back");
+travel.Reset();Check(Read(2000)==0,"reset discards hold");
+Up(5);Down(10);Check(Read(2100)==3 && Read(2500)==0,"single jump per press");
+Up(10);Down(10);Up(10);Check(Read(2600,true,false)==0,"small roster ignores jump");
+Check(FocusSwitch.Next(6,4,3)==1 && FocusSwitch.Next(6,1,-3)==4,"jump wraps");
+Check(FocusSwitch.Next(6,0,-13)==5 && FocusSwitch.Next(6,1,14)==3,"multiple laps");
+Down(4);Up(4);Down(5);Up(5);Check(Read(2700)==0,"opposite taps cancel");
+var oldSettings=JsonSerializer.Deserialize<Preferences>("{\"Next\":4,\"Prev\":5}")!;
+Check(oldSettings.Jump==-1 && !oldSettings.Repeat,"upgrade retains single tap defaults");
+
+int cases=0;
+for(int count=2;count<=8;count++)
+for(int from=0;from<count;from++)
+for(int gap=0;gap<=count;gap++){
+    var roster=Enumerable.Range(0,count).Select(n=>new {Name="Player"+n,Included=n%2==0}).ToList();
+    var original=roster.ToArray();
+    var moved=roster[from];
+    var expected=original.Take(gap).Where(c=>c!=moved).Append(moved)
+        .Concat(original.Skip(gap).Where(c=>c!=moved));
+    Roster.Move(roster,from,Roster.Destination(from,gap));
+    if(!roster.SequenceEqual(expected) || roster.Any(c=>!ReferenceEquals(c,original[Array.IndexOf(original,c)])))
+        throw new Exception($"Roster mismatch {count}/{from}/{gap}");
+    var prefs=new Preferences{Order=string.Join(", ",original.Select(c=>c.Name).Prepend("Absent").Append("Away"))};
+    prefs.Reorder(roster.Select(c=>c.Name));
+    if(!prefs.Names().SequenceEqual(roster.Select(c=>c.Name).Prepend("Absent").Append("Away")))
+        throw new Exception("Saved order mismatch");
+    cases++;
+}
+Check(cases==238,"drag gaps, row identity and saved order for all 238 placements");
+var offline=new Preferences{Order="A, B, C, D, E, F"};
+offline.Reorder(new[]{"F","A","C","E"});
+Check(offline.Order=="F, B, A, D, C, E","offline characters retain interior slots after long drag");

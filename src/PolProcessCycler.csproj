@@ -7,7 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationIcon>Assets/pol_cycle.ico</ApplicationIcon>
-    <Version>2.1.5</Version>
+    <Version>2.1.7</Version>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>

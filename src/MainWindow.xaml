@@ -1,5 +1,5 @@
 <Window x:Class="Cycler.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="POLProcessCycler 2.1.5" Width="670" Height="700" MinWidth="600" MinHeight="480" WindowStartupLocation="CenterScreen" FontSize="14">
+ Title="POLProcessCycler 2.1.7" Width="670" Height="738" MinWidth="600" MinHeight="480" WindowStartupLocation="CenterScreen" FontSize="14">
  <Window.Resources>
   <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Margin" Value="3"/><Setter Property="Padding" Value="12,5"/></Style>
   <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Setter Property="VerticalAlignment" Value="Center"/></Style>
@@ -29,7 +29,8 @@
       <Button Content="Refresh" Click="Refresh"/><Button Content="Select all" Click="All"/><Button Content="Clear" Click="Clear"/>
      </StackPanel>
     </DockPanel>
-    <ListBox x:Name="Rows" Height="216" MinHeight="216" Margin="0,4" Padding="0" ScrollViewer.CanContentScroll="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+    <Grid Margin="0,4" ClipToBounds="True">
+    <ListBox x:Name="Rows" PreviewMouseLeftButtonDown="PickRow" PreviewMouseMove="DragRow" PreviewMouseLeftButtonUp="DropRow" LostMouseCapture="RowCaptureLost" PreviewKeyDown="RowKey" Height="216" MinHeight="216" Padding="0" ScrollViewer.CanContentScroll="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
      <ListBox.ItemContainerStyle>
       <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
        <Setter Property="Height" Value="34"/>
@@ -43,15 +44,19 @@
      <ListBox.ItemTemplate><DataTemplate>
       <DockPanel>
        <TextBlock DockPanel.Dock="Right" Text="{Binding Pid, StringFormat='PID  {0}'}" Opacity=".72" VerticalAlignment="Center" Margin="12,0"/>
-       <CheckBox IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Click="CheckedRow" MinHeight="0" Height="28" Padding="0" Margin="0" HorizontalAlignment="Left">
-        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="350"/>
-       </CheckBox>
+       <CheckBox IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Title}" Click="CheckedRow" MinWidth="0" Width="26" MinHeight="0" Height="28" Padding="0" Margin="0"/>
+       <DockPanel Background="Transparent">
+        <Path Data="M1,2 h3 m2,0 h3 M1,7 h3 m2,0 h3 M1,12 h3 m2,0 h3" Stroke="#A4ACB4" StrokeThickness="2.5" Margin="4,0,10,0" VerticalAlignment="Center" Cursor="SizeNS" ToolTip="Drag to reorder"/>
+        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+       </DockPanel>
       </DockPanel>
      </DataTemplate></ListBox.ItemTemplate>
     </ListBox>
+    <Border x:Name="DropLine" Visibility="Collapsed" VerticalAlignment="Top" Height="2" Background="#86D9FF" IsHitTestVisible="False" Margin="4,0,4,0"/>
+    </Grid>
     <TextBlock Text="Preferred character order" FontWeight="SemiBold" Margin="0,6,0,3"/>
     <DockPanel><Button Content="Save order" DockPanel.Dock="Right" Click="Apply"/><TextBox x:Name="Order" VerticalContentAlignment="Center" ToolTip="Separate names with commas. Offline names keep their place."/></DockPanel>
-    <TextBlock Text="Separate names with commas. Other characters follow alphabetically." Opacity=".75" FontSize="12" Margin="0,2,0,5"/>
+    <TextBlock Text="Drag rows to reorder, or enter names separated by commas and click Save order." Opacity=".75" FontSize="12" Margin="0,2,0,5"/>
     <Separator/>
     <CheckBox x:Name="KeyboardOn" Content="Enable keyboard hotkeys" Click="Options" FontWeight="SemiBold" Margin="0,5"/>
     <UniformGrid Columns="2">
@@ -67,6 +72,12 @@
      <DockPanel Margin="0,0,10,0"><Button Content="Bind" DockPanel.Dock="Right" Click="BindNext"/><TextBlock x:Name="NextLabel" VerticalAlignment="Center"/></DockPanel>
      <DockPanel><Button Content="Bind" DockPanel.Dock="Right" Click="BindPrev"/><TextBlock x:Name="PrevLabel" VerticalAlignment="Center"/></DockPanel>
     </UniformGrid>
+    <DockPanel>
+     <Button DockPanel.Dock="Right" Content="Clear" Click="ClearJump"/>
+     <Button DockPanel.Dock="Right" Content="Bind" Click="BindJump"/>
+     <CheckBox x:Name="Repeat" DockPanel.Dock="Left" Content="Hold to cycle" Click="Options" Margin="0,0,20,0" ToolTip="Hold Forward or Back for 300 ms to repeat every 135 ms."/>
+     <TextBlock x:Name="JumpLabel" VerticalAlignment="Center" ToolTip="Jump forward three places with four or more selected characters."/>
+    </DockPanel>
    </StackPanel>
   </ScrollViewer>
  </DockPanel>

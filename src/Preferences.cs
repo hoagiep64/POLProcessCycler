@@ -13,6 +13,8 @@ public class Preferences
     public bool Pad {get;set;} = true;
     public int Next {get;set;} = 4;
     public int Prev {get;set;} = 5;
+    public int Jump {get;set;} = -1;
+    public bool Repeat {get;set;}
     public int Forward {get;set;}
     public int Back {get;set;} = 1;
     public string Device {get;set;} = "";

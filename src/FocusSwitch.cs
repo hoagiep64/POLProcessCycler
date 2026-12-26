@@ -7,7 +7,7 @@ internal static class FocusSwitch
 {
     internal enum Stage { Direct, Linked, Alt, ZOrder, Cancelled, Blocked }
     internal static int Next(int count,int index,int step) =>
-        index<0 ? (step>0 ? 0 : count-1) : (index+step+count)%count;
+        (((index<0 ? (step>0 ? -1 : 0) : index)+step%count)%count+count)%count;
 
     internal sealed class History
     {
